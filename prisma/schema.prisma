@@ -1,0 +1,248 @@
+// Prisma schema for Job Automator MVP
+// Uses SQLite locally — mirrors PostgreSQL/Supabase schema for easy migration later.
+// TODO: Switch provider to "postgresql" and DATABASE_URL to Supabase connection string for production.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── User & Profile ───────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profile            Profile?
+  resumes            Resume[]
+  jobPreferences     JobPreferences?
+  jobs               Job[]
+  savedManualAnswers SavedManualAnswer[]
+  portalAccounts     PortalAccount[]
+  agentLogs          AgentLog[]
+}
+
+model Profile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  firstName   String?
+  lastName    String?
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  state       String?
+  zipCode     String?
+  country     String?
+  linkedIn    String?
+  github      String?
+  portfolio   String?
+  summary     String?
+  skills      String  @default("[]") // JSON array
+  education   String  @default("[]") // JSON array of {school, degree, field, startYear, endYear}
+  workHistory String  @default("[]") // JSON array of {company, title, startDate, endDate, description}
+  salaryMin   Int?
+  salaryMax   Int?
+  workAuth    String?
+  startDate   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Resume {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  content   String   // plain text or markdown for MVP
+  filePath  String?  // TODO: Supabase Storage path for uploaded PDF
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobs                Job[]
+  completedApplications CompletedApplication[]
+}
+
+model JobPreferences {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  jobTitles        String @default("[]") // JSON array
+  locations        String @default("[]")
+  remotePreference String @default("any") // remote | hybrid | on-site | any
+  salaryMin        Int?
+  salaryMax        Int?
+  employmentTypes  String @default("[]") // full-time, part-time, contract
+  experienceLevels String @default("[]")
+  skills           String @default("[]")
+  industries       String @default("[]")
+  includeCompanies String @default("[]")
+  excludeCompanies String @default("[]")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ─── Jobs & Pipeline ──────────────────────────────────────────────────────────
+
+model Job {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  externalId      String? // ID from job board for deduplication
+  source          String  @default("mock") // mock | linkedin | indeed | greenhouse | etc.
+  title           String
+  company         String
+  location        String?
+  remoteType      String? // remote | hybrid | on-site
+  salaryMin       Int?
+  salaryMax       Int?
+  employmentType  String?
+  experienceLevel String?
+  description     String
+  applicationUrl  String?
+  industry        String?
+
+  fitScore    Float?
+  fitSummary  String? // why good/bad fit
+  status      String  @default("new_matches")
+  // Assistant workflow:
+  // new_matches | saved | ready | applied | skipped | interview | rejected | offer
+
+  portalDomain        String? // legacy — optional metadata
+  portalAccountStatus String? // legacy — not used by assistant workflow
+
+  resumeId String?
+  resume   Resume? @relation(fields: [resumeId], references: [id])
+
+  coverLetter          CoverLetter?
+  applicationAnswers   ApplicationAnswer[]
+  applicationQuestions ApplicationQuestion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  completedApplication CompletedApplication?
+
+  @@unique([userId, externalId, source])
+  @@index([userId, status])
+}
+
+model CoverLetter {
+  id        String   @id @default(cuid())
+  jobId     String   @unique
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  content   String
+  isEdited  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model PortalAccount {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  domain    String   // hostname of the ATS / careers portal
+  email     String
+  status    String   @default("active") // active | pending_verification | captcha_required | manual_required | failed
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, domain])
+  @@index([userId])
+}
+
+model ApplicationAnswer {
+  id         String   @id @default(cuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  fieldName  String
+  fieldLabel String?
+  value      String
+  isAutoFilled Boolean @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([jobId])
+}
+
+model ApplicationQuestion {
+  id         String   @id @default(cuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  question   String
+  fieldName  String
+  answer     String?
+  isRequired Boolean  @default(true)
+  isSensitive Boolean @default(false) // legal/sensitive — never auto-guess
+  status     String   @default("pending") // pending | answered | skipped
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([jobId, status])
+}
+
+model SavedManualAnswer {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionKey String  // normalized question text for matching
+  question   String
+  answer     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, questionKey])
+  @@index([userId])
+}
+
+model CompletedApplication {
+  id        String   @id @default(cuid())
+  jobId     String   @unique
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId    String
+  resumeId  String?
+  resume    Resume?  @relation(fields: [resumeId], references: [id])
+
+  company       String
+  jobTitle      String
+  jobUrl        String?
+  coverLetter   String?
+  submittedAt   DateTime @default(now())
+  status        String   @default("applied") // applied | interview | rejected | offer
+  notes         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, submittedAt])
+}
+
+model AgentLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentName String   // job_search | cover_letter | application_filling | approval
+  action    String
+  jobId     String?
+  details   String?  // JSON string with extra context
+  status    String   @default("success") // success | error | pending
+  createdAt DateTime @default(now())
+
+  @@index([userId, agentName])
+  @@index([jobId])
+}
